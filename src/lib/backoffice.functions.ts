@@ -69,6 +69,7 @@ export const signInWithMobile = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const invalidCredentials = new Error("Mobile number or password is incorrect.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { mobileLoginAuthEmail, matchesIndianMobile } = await import("./mobile-auth.server");
     const { data: profile, error: profileError } = await supabaseAdmin
       .from("profiles")
       .select("user_id, is_active")
@@ -76,11 +77,23 @@ export const signInWithMobile = createServerFn({ method: "POST" })
       .maybeSingle();
     if (profileError || !profile?.is_active) throw invalidCredentials;
 
-    const phone = `+91${data.mobile_number}`;
     const { data: identity, error: identityError } = await supabaseAdmin.auth.admin.getUserById(
       profile.user_id,
     );
-    if (identityError || identity.user?.phone !== phone) throw invalidCredentials;
+    const authUser = identity.user;
+    if (identityError || !authUser || !matchesIndianMobile(authUser.phone, data.mobile_number)) {
+      throw invalidCredentials;
+    }
+
+    let loginEmail = authUser.email;
+    if (!loginEmail) {
+      loginEmail = mobileLoginAuthEmail(data.mobile_number);
+      const { error: emailError } = await supabaseAdmin.auth.admin.updateUserById(profile.user_id, {
+        email: loginEmail,
+        email_confirm: true,
+      });
+      if (emailError) throw invalidCredentials;
+    }
 
     const url = process.env["SUPABASE_URL"];
     const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
@@ -100,7 +113,7 @@ export const signInWithMobile = createServerFn({ method: "POST" })
       },
     });
     const { data: signInData, error: signInError } = await authClient.auth.signInWithPassword({
-      phone,
+      email: loginEmail,
       password: data.password,
     });
     if (signInError || !signInData.session) throw invalidCredentials;
@@ -248,10 +261,13 @@ export const createAdminAccount = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertSuperAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { mobileLoginAuthEmail } = await import("./mobile-auth.server");
     const permissions = normalizeAdminPermissions(data.permissions);
     const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
       phone: `+91${data.mobile_number}`,
       phone_confirm: true,
+      email: mobileLoginAuthEmail(data.mobile_number),
+      email_confirm: true,
       password: data.password,
       user_metadata: { full_name: data.full_name },
     });
