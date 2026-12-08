@@ -25,4 +25,5 @@ npm run dev
         agent
         team elife
         eva
+        anasmon
 ```
