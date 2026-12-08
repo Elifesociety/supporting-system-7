@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-export const INITIAL_SUPER_ADMIN_EMAIL = "evamarketingsolutions@gmail.com";
-
 export const ADMIN_PERMISSIONS = [
   "staff:view",
   "staff:manage",
@@ -14,7 +12,27 @@ export type AppRole = "super_admin" | "admin" | "staff";
 
 const permissionSchema = z.enum(ADMIN_PERMISSIONS);
 const tenDigitMobileSchema = z.string().regex(/^\d{10}$/, "Enter exactly 10 digits.");
-const passwordSchema = z.string().min(8, "Use at least 8 characters.").max(72, "Password is too long.");
+const passwordSchema = z
+  .string()
+  .min(8, "Use at least 8 characters.")
+  .max(72, "Password is too long.");
+
+export const mobileLoginSchema = z.object({
+  mobile_number: tenDigitMobileSchema,
+  password: z.string().min(1, "Enter your password."),
+});
+
+export const firstSuperAdminSchema = z
+  .object({
+    full_name: z.string().trim().min(2).max(120),
+    mobile_number: tenDigitMobileSchema,
+    password: passwordSchema,
+    confirm_password: z.string(),
+  })
+  .refine((value) => value.password === value.confirm_password, {
+    path: ["confirm_password"],
+    message: "Passwords do not match.",
+  });
 
 function isCalendarDate(value: string) {
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -24,7 +42,6 @@ function isCalendarDate(value: string) {
 export const adminCreateSchema = z
   .object({
     full_name: z.string().trim().min(2).max(120),
-    email: z.string().trim().email().max(255),
     mobile_number: tenDigitMobileSchema,
     password: passwordSchema,
     confirm_password: z.string(),

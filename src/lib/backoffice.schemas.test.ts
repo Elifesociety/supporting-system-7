@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   canAccessModule,
+  firstSuperAdminSchema,
+  mobileLoginSchema,
   normalizeAdminPermissions,
   staffCreateSchema,
 } from "./backoffice.schemas";
@@ -18,14 +20,37 @@ const validStaff = {
 };
 
 describe("back-office access and form rules", () => {
+  it("requires exactly 10 digits for mobile-number sign-in", () => {
+    expect(
+      mobileLoginSchema.safeParse({ mobile_number: "9876543210", password: "pass" }).success,
+    ).toBe(true);
+    expect(
+      mobileLoginSchema.safeParse({ mobile_number: "987654321", password: "pass" }).success,
+    ).toBe(false);
+    expect(
+      mobileLoginSchema.safeParse({ mobile_number: "98765432101", password: "pass" }).success,
+    ).toBe(false);
+  });
+
+  it("accepts first Super Admin details without collecting an email", () => {
+    expect(
+      firstSuperAdminSchema.safeParse({
+        full_name: "Asha Kumar",
+        mobile_number: "9876543210",
+        password: "secure-pass-1",
+        confirm_password: "secure-pass-1",
+      }).success,
+    ).toBe(true);
+  });
+
   it("accepts a 10-digit mobile number and rejects other lengths", () => {
     expect(staffCreateSchema.safeParse(validStaff).success).toBe(true);
     expect(staffCreateSchema.safeParse({ ...validStaff, mobile_number: "987654321" }).success).toBe(
       false,
     );
-    expect(staffCreateSchema.safeParse({ ...validStaff, mobile_number: "98765432101" }).success).toBe(
-      false,
-    );
+    expect(
+      staffCreateSchema.safeParse({ ...validStaff, mobile_number: "98765432101" }).success,
+    ).toBe(false);
   });
 
   it("rejects staff passwords that do not match", () => {

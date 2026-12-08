@@ -1,5 +1,4 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequest } from "@tanstack/react-start/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -7,7 +6,7 @@ import type { Database } from "@/integrations/supabase/types";
 import {
   adminCreateSchema,
   adminUpdateSchema,
-  INITIAL_SUPER_ADMIN_EMAIL,
+  firstSuperAdminSchema,
   normalizeAdminPermissions,
   staffCreateSchema,
   staffStatusSchema,
@@ -19,7 +18,6 @@ type UserSupabase = SupabaseClient<Database>;
 
 export type BackOfficeAccess = {
   userId: string;
-  email: string;
   fullName: string;
   mobileNumber: string | null;
   role: AppRole;
@@ -50,66 +48,65 @@ async function assertStaffManager(supabase: UserSupabase, userId: string) {
   }
 }
 
-export const sendInitialSuperAdminInvite = createServerFn({ method: "POST" }).handler(async () => {
+export const getFirstAdminSetupStatus = createServerFn({ method: "GET" }).handler(async () => {
   try {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: existingSuperAdmin, error: lookupError } = await supabaseAdmin
+    const { data: existingSuperAdmin, error } = await supabaseAdmin
       .from("user_roles")
       .select("user_id")
       .eq("role", "super_admin")
       .limit(1)
       .maybeSingle();
-
-    if (lookupError || existingSuperAdmin) {
-      return {
-        ok: false,
-        message: existingSuperAdmin
-          ? "First-time setup has already been completed. Sign in with your account."
-          : "First-time setup is unavailable right now.",
-      };
-    }
-
-    const request = getRequest();
-    if (!request) {
-      return { ok: false, message: "Could not prepare the invitation. Please try again." };
-    }
-    const redirectTo = new URL("/setup-password", request.url).toString();
-    const { data, error } = await supabaseAdmin.auth.admin.inviteUserByEmail(
-      INITIAL_SUPER_ADMIN_EMAIL,
-      { redirectTo, data: { full_name: "Super Admin" } },
-    );
-
-    if (error || !data.user) {
-      return {
-        ok: false,
-        message: "Could not send the setup invitation. Check the email service and try again.",
-      };
-    }
-
-    const { error: roleError } = await supabaseAdmin.from("user_roles").upsert(
-      { user_id: data.user.id, role: "super_admin" },
-      { onConflict: "user_id,role" },
-    );
-    if (roleError) {
-      await supabaseAdmin.auth.admin.deleteUser(data.user.id);
-      return { ok: false, message: "Could not finish first-time setup. Please try again." };
-    }
-
-    return {
-      ok: true,
-      message: `A secure setup invitation was sent to ${INITIAL_SUPER_ADMIN_EMAIL}.`,
-    };
+    return { available: !error && !existingSuperAdmin };
   } catch {
-    return { ok: false, message: "Could not send the setup invitation. Please try again." };
+    return { available: false };
   }
 });
+
+export const createFirstSuperAdmin = createServerFn({ method: "POST" })
+  .inputValidator((input) => firstSuperAdminSchema.parse(input))
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const phone = `+91${data.mobile_number}`;
+    const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
+      phone,
+      phone_confirm: true,
+      password: data.password,
+      user_metadata: { full_name: data.full_name },
+    });
+    if (createError || !created.user) {
+      const message = createError?.message.toLowerCase().includes("already")
+        ? "That mobile number is already registered."
+        : "Could not create the first administrator. Check the details and try again.";
+      throw new Error(message);
+    }
+
+    const { data: claimed, error: claimError } = await supabaseAdmin.rpc(
+      "claim_first_super_admin",
+      { _user_id: created.user.id },
+    );
+    if (claimError || !claimed) {
+      await supabaseAdmin.auth.admin.deleteUser(created.user.id);
+      throw new Error("First-time setup has already been completed. Sign in with your account.");
+    }
+
+    const { error: profileError } = await supabaseAdmin
+      .from("profiles")
+      .update({ full_name: data.full_name, mobile_number: data.mobile_number })
+      .eq("user_id", created.user.id);
+    if (profileError) {
+      await supabaseAdmin.auth.admin.deleteUser(created.user.id);
+      throw new Error("Could not finish first-time setup. Please try again.");
+    }
+
+    return { ok: true };
+  });
 
 export const getCurrentUserAccess = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<BackOfficeAccess | null> => {
     const { data: authData, error: authError } = await context.supabase.auth.getUser();
     if (authError || !authData.user) return null;
-    const user = authData.user;
 
     const { data: profile, error: profileError } = await context.supabase
       .from("profiles")
@@ -124,28 +121,8 @@ export const getCurrentUserAccess = createServerFn({ method: "GET" })
       .eq("user_id", context.userId);
     if (roleError) return null;
 
-    let roles = roleRows ?? [];
+    const roles = roleRows ?? [];
     const hasSuperAdmin = roles.some((row) => row.role === "super_admin");
-    const isVerifiedInitialAdmin =
-      user.email?.toLowerCase() === INITIAL_SUPER_ADMIN_EMAIL && Boolean(user.email_confirmed_at);
-
-    if (!hasSuperAdmin && isVerifiedInitialAdmin) {
-      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const { data: existingSuperAdmin, error: existingRoleError } = await supabaseAdmin
-        .from("user_roles")
-        .select("user_id")
-        .eq("role", "super_admin")
-        .limit(1)
-        .maybeSingle();
-
-      if (!existingRoleError && !existingSuperAdmin) {
-        const { error: grantError } = await supabaseAdmin.from("user_roles").upsert(
-          { user_id: context.userId, role: "super_admin" },
-          { onConflict: "user_id,role" },
-        );
-        if (!grantError) roles = [...roles, { role: "super_admin" }];
-      }
-    }
 
     const role: AppRole | undefined = roles.some((row) => row.role === "super_admin")
       ? "super_admin"
@@ -168,7 +145,6 @@ export const getCurrentUserAccess = createServerFn({ method: "GET" })
 
     return {
       userId: context.userId,
-      email: user.email ?? "",
       fullName: profile.full_name,
       mobileNumber: profile.mobile_number,
       role,
@@ -189,28 +165,27 @@ export const listAdminAccounts = createServerFn({ method: "GET" })
     const userIds = (roleRows ?? []).map((row) => row.user_id);
     if (userIds.length === 0) return [];
 
-    const [{ data: profiles, error: profileError }, { data: permissionRows, error: permissionError }, { data: authUsers, error: authError }] =
-      await Promise.all([
-        supabaseAdmin
-          .from("profiles")
-          .select("user_id, full_name, mobile_number, is_active")
-          .in("user_id", userIds),
-        supabaseAdmin.from("admin_permissions").select("user_id, permission").in("user_id", userIds),
-        supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
-      ]);
+    const [
+      { data: profiles, error: profileError },
+      { data: permissionRows, error: permissionError },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from("profiles")
+        .select("user_id, full_name, mobile_number, is_active")
+        .in("user_id", userIds),
+      supabaseAdmin.from("admin_permissions").select("user_id, permission").in("user_id", userIds),
+    ]);
 
-    if (profileError || permissionError || authError) {
+    if (profileError || permissionError) {
       throw new Error("Could not load administrators.");
     }
 
     return (profiles ?? []).map((profile) => {
-      const authUser = authUsers.users.find((item) => item.id === profile.user_id);
       const permissions = (permissionRows ?? [])
         .filter((item) => item.user_id === profile.user_id)
         .map((item) => item.permission);
       return {
         user_id: profile.user_id,
-        email: authUser?.email ?? "",
         full_name: profile.full_name,
         mobile_number: profile.mobile_number ?? "",
         is_active: profile.is_active,
@@ -227,14 +202,14 @@ export const createAdminAccount = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const permissions = normalizeAdminPermissions(data.permissions);
     const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
-      email: data.email.toLowerCase(),
+      phone: `+91${data.mobile_number}`,
+      phone_confirm: true,
       password: data.password,
-      email_confirm: true,
       user_metadata: { full_name: data.full_name },
     });
     if (createError || !created.user) {
       const message = createError?.message.toLowerCase().includes("already")
-        ? "That email address is already registered."
+        ? "That mobile number is already registered."
         : "Could not create the administrator. Check the details and try again.";
       throw new Error(message);
     }
@@ -283,6 +258,12 @@ export const updateAdminAccount = createServerFn({ method: "POST" })
       .from("admin_permissions")
       .select("permission")
       .eq("user_id", data.user_id);
+    const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(data.user_id, {
+      phone: `+91${data.mobile_number}`,
+      phone_confirm: true,
+    });
+    if (authError) throw new Error("Could not update this administrator's mobile number.");
+
     const { error: profileError } = await supabaseAdmin
       .from("profiles")
       .update({
@@ -396,7 +377,9 @@ export const createStaffAccount = createServerFn({ method: "POST" })
 
     if (profileError || roleError || membershipError) {
       await supabaseAdmin.auth.admin.deleteUser(userId);
-      throw new Error("Could not finish staff setup. Please check the selected ward and try again.");
+      throw new Error(
+        "Could not finish staff setup. Please check the selected ward and try again.",
+      );
     }
     return { ok: true };
   });
@@ -435,4 +418,79 @@ export const updateStaffStatus = createServerFn({ method: "POST" })
       throw new Error("Could not update this staff member.");
     }
     return { ok: true };
+  });
+
+export const getDashboardMetrics = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const [{ data: isAdmin }, { data: isSuperAdmin }] = await Promise.all([
+      context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" }),
+      context.supabase.rpc("has_role", { _user_id: context.userId, _role: "super_admin" }),
+    ]);
+    if (!isAdmin && !isSuperAdmin)
+      throw new Error("You do not have access to the admin dashboard.");
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const [panchayaths, wards, categories, staff, admins] = await Promise.all([
+      supabaseAdmin.from("panchayaths").select("id", { count: "exact", head: true }),
+      supabaseAdmin.from("wards").select("id", { count: "exact", head: true }),
+      supabaseAdmin.from("job_categories").select("id", { count: "exact", head: true }),
+      supabaseAdmin
+        .from("staff_members")
+        .select("user_id", { count: "exact", head: true })
+        .eq("is_active", true),
+      supabaseAdmin
+        .from("user_roles")
+        .select("user_id", { count: "exact", head: true })
+        .eq("role", "admin"),
+    ]);
+    if ([panchayaths, wards, categories, staff, admins].some((result) => result.error)) {
+      throw new Error("Could not load dashboard totals.");
+    }
+    return {
+      panchayaths: panchayaths.count ?? 0,
+      wards: wards.count ?? 0,
+      categories: categories.count ?? 0,
+      activeStaff: staff.count ?? 0,
+      admins: admins.count ?? 0,
+    };
+  });
+
+export const listStaffDirectory = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const [{ data: isSuperAdmin }, { data: canViewStaff }] = await Promise.all([
+      context.supabase.rpc("has_role", { _user_id: context.userId, _role: "super_admin" }),
+      context.supabase.rpc("has_permission", {
+        _user_id: context.userId,
+        _permission: "staff:view",
+      }),
+    ]);
+    if (!isSuperAdmin && !canViewStaff)
+      throw new Error("You do not have permission to view staff.");
+
+    const { data: members, error: memberError } = await context.supabase
+      .from("staff_members")
+      .select("user_id, panchayath_id, ward_id, job_category_id, is_active")
+      .order("created_at", { ascending: false });
+    if (memberError) throw new Error("Could not load the staff directory.");
+    if (!members?.length) return [];
+
+    const userIds = members.map((member) => member.user_id);
+    const { data: profiles, error: profileError } = await context.supabase
+      .from("profiles")
+      .select("user_id, full_name, mobile_number, date_of_birth")
+      .in("user_id", userIds);
+    if (profileError) throw new Error("Could not load staff profiles.");
+    const profileById = new Map((profiles ?? []).map((profile) => [profile.user_id, profile]));
+
+    return members.map((member) => {
+      const profile = profileById.get(member.user_id);
+      return {
+        ...member,
+        full_name: profile?.full_name ?? "Unnamed staff member",
+        mobile_number: profile?.mobile_number ?? "",
+        date_of_birth: profile?.date_of_birth ?? null,
+      };
+    });
   });
