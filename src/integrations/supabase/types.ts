@@ -263,6 +263,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_first_super_admin: { Args: { _user_id: string }; Returns: boolean }
       has_permission: {
         Args: {
           _permission: Database["public"]["Enums"]["admin_permission"]
