@@ -34,6 +34,7 @@ import {
 import { locationsQueryOptions } from "@/lib/admin-data";
 import { getCurrentUserAccess } from "@/lib/backoffice.functions";
 import { canAccessModule } from "@/lib/backoffice.schemas";
+import { createWardNumbers } from "@/lib/location-utils";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/admin/locations")({
@@ -127,21 +128,68 @@ function LocationsPage() {
     if (tab === "panchayath") {
       const name = String(formData.get("name") ?? "").trim();
       const district = String(formData.get("district") ?? "").trim();
+      const wardCount = Number(formData.get("ward_count"));
       if (name.length < 2) {
         setErrorMessage("Enter a panchayath name with at least 2 characters.");
         return;
       }
-      const payload = { name, district, is_active: active };
-      const result = panchayath
-        ? await supabase.from("panchayaths").update(payload).eq("id", panchayath.id)
-        : await supabase.from("panchayaths").insert(payload);
-      if (result.error) {
-        setErrorMessage(
-          result.error.code === "23505"
-            ? "That panchayath and district already exist."
-            : "Could not save this panchayath.",
-        );
+      if (!panchayath && (!Number.isSafeInteger(wardCount) || wardCount < 1)) {
+        setErrorMessage("Enter a whole number of wards greater than zero.");
         return;
+      }
+      const payload = { name, district, is_active: active };
+      if (panchayath) {
+        const result = await supabase
+          .from("panchayaths")
+          .update(payload)
+          .eq("id", panchayath.id);
+        if (result.error) {
+          setErrorMessage(
+            result.error.code === "23505"
+              ? "That panchayath and district already exist."
+              : "Could not save this panchayath.",
+          );
+          return;
+        }
+      } else {
+        const { data: createdPanchayath, error: createError } = await supabase
+          .from("panchayaths")
+          .insert(payload)
+          .select("id")
+          .single();
+        if (createError) {
+          setErrorMessage(
+            createError.code === "23505"
+              ? "That panchayath and district already exist."
+              : "Could not save this panchayath.",
+          );
+          return;
+        }
+
+        const { error: wardsError } = await supabase.from("wards").insert(
+          createWardNumbers(wardCount).map((wardNumber) => ({
+            panchayath_id: createdPanchayath.id,
+            ward_number: wardNumber,
+            ward_name: "",
+            is_active: active,
+          })),
+        );
+        if (wardsError) {
+          const { error: cleanupError } = await supabase
+            .from("panchayaths")
+            .delete()
+            .eq("id", createdPanchayath.id);
+          if (cleanupError) {
+            await queryClient.invalidateQueries({ queryKey: locationsQueryOptions.queryKey });
+            setOpen(false);
+            setErrorMessage(
+              "Panchayath created, but wards could not be added. Add its wards from the Wards tab.",
+            );
+          } else {
+            setErrorMessage("Could not create wards. The panchayath was not saved; please try again.");
+          }
+          return;
+        }
       }
     } else {
       const number = Number(formData.get("ward_number"));
@@ -505,6 +553,18 @@ function LocationsPage() {
                     maxLength={120}
                   />
                 </FormField>
+                {!panchayath && (
+                  <FormField id="ward_count" label="Ward count">
+                    <Input
+                      id="ward_count"
+                      name="ward_count"
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                    />
+                  </FormField>
+                )}
               </>
             ) : (
               <>
