@@ -12,6 +12,7 @@ import {
   createFirstSuperAdmin,
   getCurrentUserAccess,
   getFirstAdminSetupStatus,
+  signInWithMobile,
 } from "@/lib/backoffice.functions";
 import { firstSuperAdminSchema, mobileLoginSchema } from "@/lib/backoffice.schemas";
 import { supabase } from "@/integrations/supabase/client";
@@ -38,17 +39,18 @@ function LoginPage() {
   const { available } = Route.useLoaderData();
   const navigate = useNavigate();
   const createFirstAdmin = useServerFn(createFirstSuperAdmin);
+  const signInMobile = useServerFn(signInWithMobile);
   const checkAccess = useServerFn(getCurrentUserAccess);
   const [mode, setMode] = useState<"signin" | "setup">("signin");
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   async function signIn(mobileNumber: string, password: string) {
-    const { error } = await supabase.auth.signInWithPassword({
-      phone: `+91${mobileNumber}`,
-      password,
+    const session = await signInMobile({
+      data: { mobile_number: mobileNumber, password },
     });
-    if (error) throw new Error("Mobile number or password is incorrect.");
+    const { error } = await supabase.auth.setSession(session);
+    if (error) throw new Error("Could not start your session. Please try again.");
 
     const access = await checkAccess();
     if (!access || (access.role !== "admin" && access.role !== "super_admin")) {

@@ -1,7 +1,5 @@
 # Back-office build roadmap
 
-- [ ] Create protected Supabase tables, permissions, and row-level access rules.
-- [ ] Build responsive dashboard, admin, staff, job category, and panchayath/ward screens.
-- [ ] Add secure sign-in and account creation; first-admin setup and staff sign-in depend on the open answers.
-- [ ] Apply the uploaded Super Admin/Admin back-office requirements where they fit the existing database and security constraints.
-- [ ] Verify routes, forms, and preview; commit the finished changes.
+- [x] Deliver the requested Super Admin/Admin panel, including server-side mobile sign-in and private identity lookup.
+- [x] Verify build, mobile validation, safe sign-in errors, and permission rules.
+- [ ] Verify successful admin access in the preview (blocked on an existing administrator password).

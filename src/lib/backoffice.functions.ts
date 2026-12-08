@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
@@ -7,6 +7,7 @@ import {
   adminCreateSchema,
   adminUpdateSchema,
   firstSuperAdminSchema,
+  mobileLoginSchema,
   normalizeAdminPermissions,
   staffCreateSchema,
   staffStatusSchema,
@@ -62,6 +63,53 @@ export const getFirstAdminSetupStatus = createServerFn({ method: "GET" }).handle
     return { available: false };
   }
 });
+
+export const signInWithMobile = createServerFn({ method: "POST" })
+  .inputValidator((input) => mobileLoginSchema.parse(input))
+  .handler(async ({ data }) => {
+    const invalidCredentials = new Error("Mobile number or password is incorrect.");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from("profiles")
+      .select("user_id, is_active")
+      .eq("mobile_number", data.mobile_number)
+      .maybeSingle();
+    if (profileError || !profile?.is_active) throw invalidCredentials;
+
+    const phone = `+91${data.mobile_number}`;
+    const { data: identity, error: identityError } = await supabaseAdmin.auth.admin.getUserById(
+      profile.user_id,
+    );
+    if (identityError || identity.user?.phone !== phone) throw invalidCredentials;
+
+    const url = process.env["SUPABASE_URL"];
+    const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
+    if (!url || !key) throw new Error("Mobile sign-in is not configured.");
+
+    const authClient = createClient<Database>(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: {
+        fetch: (input, init) => {
+          const headers = new Headers(init?.headers);
+          if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`) {
+            headers.delete("Authorization");
+          }
+          headers.set("apikey", key);
+          return fetch(input, { ...init, headers });
+        },
+      },
+    });
+    const { data: signInData, error: signInError } = await authClient.auth.signInWithPassword({
+      phone,
+      password: data.password,
+    });
+    if (signInError || !signInData.session) throw invalidCredentials;
+
+    return {
+      access_token: signInData.session.access_token,
+      refresh_token: signInData.session.refresh_token,
+    };
+  });
 
 export const createFirstSuperAdmin = createServerFn({ method: "POST" })
   .inputValidator((input) => firstSuperAdminSchema.parse(input))
