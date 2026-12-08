@@ -34,3 +34,4 @@ use the editor.
 ## Project architecture
 
 - Keep back-office pages in TanStack route files, account and privileged data operations in `src/lib/*.functions.ts`, and their input rules in `src/lib/*.schemas.ts`; this preserves the server/client trust boundary while keeping forms consistent.
+- The `/superadmin` route authenticates with Supabase in the browser, then verifies the signed-in user's `user_roles` row under RLS and server-backed access before opening `/admin`, so privileged navigation fails closed.

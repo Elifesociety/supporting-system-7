@@ -22,6 +22,11 @@ export const mobileLoginSchema = z.object({
   password: z.string().min(1, "Enter your password."),
 });
 
+export const superAdminLoginSchema = z.object({
+  email: z.email("Enter a valid email address."),
+  password: z.string().min(1, "Enter your password."),
+});
+
 export const firstSuperAdminSchema = z
   .object({
     full_name: z.string().trim().min(2).max(120),
@@ -98,4 +103,12 @@ export function canAccessModule(
   if (role !== "admin") return false;
   if (required === "staff:view" && permissions.includes("staff:manage")) return true;
   return permissions.includes(required);
+}
+
+export function isStandardAdmin(role: AppRole | null | undefined): role is "admin" {
+  return role === "admin";
+}
+
+export function canManageAdminAccounts(role: AppRole | null | undefined) {
+  return role === "super_admin";
 }

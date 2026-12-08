@@ -6,7 +6,7 @@ import { AdminPageHeader } from "@/components/admin/admin-shared";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { dashboardMetricsQueryOptions } from "@/lib/admin-queries";
-import { canAccessModule } from "@/lib/backoffice.schemas";
+import { canAccessModule, canManageAdminAccounts } from "@/lib/backoffice.schemas";
 import { Route as AdminRoute } from "./admin";
 
 const metricCards = [
@@ -57,7 +57,8 @@ function DashboardPage() {
   const { data: metrics } = useSuspenseQuery(dashboardMetricsQueryOptions);
   const { access } = AdminRoute.useRouteContext();
   const links = quickLinks.filter((item) => {
-    if ("superAdminOnly" in item && item.superAdminOnly) return access.role === "super_admin";
+    if ("superAdminOnly" in item && item.superAdminOnly)
+      return canManageAdminAccounts(access.role);
     return (
       !("permission" in item) || canAccessModule(access.role, access.permissions, item.permission)
     );

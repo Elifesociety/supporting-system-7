@@ -35,6 +35,7 @@ import {
 import {
   ADMIN_PERMISSIONS,
   adminCreateSchema,
+  canManageAdminAccounts,
   normalizeAdminPermissions,
   type AdminPermission,
 } from "@/lib/backoffice.schemas";
@@ -49,7 +50,7 @@ const permissionLabels: Record<AdminPermission, string> = {
 export const Route = createFileRoute("/admin/admins")({
   beforeLoad: async () => {
     const access = await getCurrentUserAccess();
-    if (access?.role !== "super_admin") throw redirect({ to: "/admin" });
+    if (!canManageAdminAccounts(access?.role)) throw redirect({ to: "/admin" });
   },
   loader: ({ context }) => context.queryClient.ensureQueryData(adminAccountsQueryOptions),
   head: () => ({

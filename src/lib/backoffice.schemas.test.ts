@@ -5,6 +5,9 @@ import {
   firstSuperAdminSchema,
   mobileLoginSchema,
   normalizeAdminPermissions,
+  superAdminLoginSchema,
+  canManageAdminAccounts,
+  isStandardAdmin,
   staffCreateSchema,
 } from "./backoffice.schemas";
 
@@ -30,6 +33,21 @@ describe("back-office access and form rules", () => {
     expect(
       mobileLoginSchema.safeParse({ mobile_number: "98765432101", password: "pass" }).success,
     ).toBe(false);
+  });
+
+  it("accepts Super Admin email sign-in and rejects a malformed email", () => {
+    expect(
+      superAdminLoginSchema.safeParse({ email: "admin@example.com", password: "pass" }).success,
+    ).toBe(true);
+    expect(
+      superAdminLoginSchema.safeParse({ email: "not-an-email", password: "pass" }).success,
+    ).toBe(false);
+  });
+
+  it("keeps mobile sign-in for standard Admins only", () => {
+    expect(isStandardAdmin("admin")).toBe(true);
+    expect(isStandardAdmin("super_admin")).toBe(false);
+    expect(isStandardAdmin("staff")).toBe(false);
   });
 
   it("accepts first Super Admin details without collecting an email", () => {
@@ -64,5 +82,14 @@ describe("back-office access and form rules", () => {
     expect(canAccessModule("admin", ["staff:manage"], "staff:view")).toBe(true);
     expect(canAccessModule("admin", [], "locations:manage")).toBe(false);
     expect(canAccessModule("super_admin", [], "categories:manage")).toBe(true);
+  });
+
+  it("gives Super Admins every dashboard section and administrator management", () => {
+    const sections = ["staff:view", "categories:manage", "locations:manage"] as const;
+    expect(sections.every((permission) => canAccessModule("super_admin", [], permission))).toBe(
+      true,
+    );
+    expect(canManageAdminAccounts("super_admin")).toBe(true);
+    expect(canManageAdminAccounts("admin")).toBe(false);
   });
 });

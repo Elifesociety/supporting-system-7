@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
 import type { BackOfficeAccess } from "@/lib/backoffice.functions";
-import { canAccessModule } from "@/lib/backoffice.schemas";
+import { canAccessModule, canManageAdminAccounts } from "@/lib/backoffice.schemas";
 
 const navigation = [
   { to: "/admin" as const, label: "Overview", icon: LayoutDashboard },
@@ -49,7 +49,8 @@ export function AdminShell({ access }: { access: BackOfficeAccess }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const visibleNavigation = navigation.filter((item) => {
-    if ("superAdminOnly" in item && item.superAdminOnly) return access.role === "super_admin";
+    if ("superAdminOnly" in item && item.superAdminOnly)
+      return canManageAdminAccounts(access.role);
     if ("permission" in item && item.permission) {
       return canAccessModule(access.role, access.permissions, item.permission);
     }
@@ -60,7 +61,10 @@ export function AdminShell({ access }: { access: BackOfficeAccess }) {
     await queryClient.cancelQueries();
     queryClient.clear();
     await supabase.auth.signOut();
-    await navigate({ to: "/login", replace: true });
+    await navigate({
+      to: access.role === "super_admin" ? "/superadmin" : "/login",
+      replace: true,
+    });
   }
 
   function NavigationLinks({ onNavigate }: { onNavigate?: () => void }) {
@@ -158,7 +162,9 @@ export function AdminShell({ access }: { access: BackOfficeAccess }) {
           <div className="flex min-w-0 items-center gap-3">
             <div className="hidden min-w-0 text-right sm:block">
               <p className="truncate text-sm font-medium">{access.fullName}</p>
-              <p className="truncate text-xs text-muted-foreground">+91 {access.mobileNumber}</p>
+              {access.mobileNumber && (
+                <p className="truncate text-xs text-muted-foreground">+91 {access.mobileNumber}</p>
+              )}
             </div>
             <Badge
               variant={access.role === "super_admin" ? "default" : "secondary"}
